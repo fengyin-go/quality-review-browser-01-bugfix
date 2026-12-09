@@ -397,7 +397,7 @@ def _match_rule_on_content(
     """根据规则类别执行对应的匹配策略。"""
     results: list[MatchResult] = []
 
-    if rule.category == "security" and "eval" in rule.rule_id:
+    if rule.rule_id == "R001":
         # R001: eval 匹配
         eval_pattern = re.compile(r'\beval\s*\(')
         for i, line in enumerate(lines, 1):
@@ -415,11 +415,11 @@ def _match_rule_on_content(
         return results
 
     if rule.category == "sql_injection":
-        # R002: SQL 拼接匹配
-        sql_pattern = re.compile(r'(?:SELECT|INSERT|UPDATE|DELETE)\s.*\+(?:.+\+)*\s*("|\')', re.IGNORECASE)
+        # R002: SQL 拼接/f-string 匹配
+        sql_concat = re.compile(r'(?:SELECT|INSERT|UPDATE|DELETE)\b.*\+', re.IGNORECASE)
         fstring_sql = re.compile(r'[fF](?:"|\').*(?:SELECT|INSERT|UPDATE|DELETE)\s', re.IGNORECASE)
         for i, line in enumerate(lines, 1):
-            if sql_pattern.search(line) or fstring_sql.search(line):
+            if sql_concat.search(line) or fstring_sql.search(line):
                 results.append(MatchResult(
                     rule=rule,
                     severity=rule.severity_preset,
@@ -432,11 +432,14 @@ def _match_rule_on_content(
         return results
 
     if rule.category == "null_deref":
-        # R003: 未能检查 None 直接访问属性
+        # R003: 未能检查 None 直接访问属性。先抹掉字符串字面量，
+        # 避免把 "a.txt" 这类文本里的 点号 误判成属性访问。
         attr_call = re.compile(r'(\w+)\.(\w+)')
+        string_literal = re.compile(r'(?:[fFrRbB]{0,2})(?:"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')')
         for i, line in enumerate(lines, 1):
             stripped = line.strip()
-            if attr_call.search(stripped) and not stripped.startswith("if ") and "is not None" not in stripped:
+            code_only = string_literal.sub('""', stripped)
+            if attr_call.search(code_only) and not stripped.startswith("if ") and "is not None" not in stripped:
                 # 检查前面几行是否有 None 检查
                 has_check = any(f"is not None" in lines[j] for j in range(max(0, i - 3), i))
                 if not has_check and not stripped.startswith("#"):
@@ -545,7 +548,7 @@ def _match_rule_on_content(
                 in_func = False
         return results
 
-    if rule.category == "best_practice" and "except" in rule.rule_id.lower():
+    if rule.rule_id == "R007":
         # R007: 裸 except 检测
         bare_except = re.compile(r'^\s*except\s*:')
         for i, line in enumerate(lines, 1):
@@ -587,7 +590,7 @@ def _match_rule_on_content(
                     ))
         return results
 
-    if rule.category == "security" and "secret" in rule.rule_id.lower():
+    if rule.rule_id == "R009":
         # R009: 硬编码密钥检测
         secret_pattern = re.compile(
             r'(?:password|passwd|secret|token|api_key|apikey|private_key)\s*[:=]\s*["\'][^"\']+["\']',

@@ -12,6 +12,7 @@ from app.code_review_engine import BUILTIN_RULES
 from app.config import settings
 from app.routers import ROUTERS
 from app.routers.ai_review import review_router, kpi_router
+from app.routers.review_desk import desk_router
 from app.store import store
 
 app = FastAPI(title="AI 代码规范审查台", version="1.0.0")
@@ -40,5 +41,6 @@ def overview() -> dict[str, object]:
 # 否则固定路径会被动态路径抢先匹配。
 app.include_router(review_router)
 app.include_router(kpi_router)
+app.include_router(desk_router)
 for module in ROUTERS:
     app.include_router(module.router)

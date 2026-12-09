@@ -15,6 +15,8 @@ from app.code_review_engine import (
     generate_fix_suggestions,
     match_rules,
 )
+from app.desk_sync import mirror_review
+from app.review_desk import desk_store
 from app.store import store
 
 review_router = APIRouter(prefix="/api/review", tags=["AI 代码审查"])
@@ -27,6 +29,9 @@ class ReviewRequest(BaseModel):
     rule_ids: list[str] | None = Field(default=None, description="指定审查规则 ID，为 None 则使用全部内置规则")
     norm_version_id: str | None = Field(default=None, description="规范版本 ID")
     code_version: str | None = Field(default=None, description="代码语言版本（如 Python 3.11）")
+    version_label: str | None = Field(default=None, description="文件版次标签（如 旧版/修订版），留空自动编号")
+    priority: int | None = Field(default=None, ge=1, le=3, description="版次优先级：1 高 / 2 中 / 3 低")
+    client_submit_id: str | None = Field(default=None, description="前端每次提交生成的幂等 ID")
 
 
 class BatchReviewRequest(BaseModel):
@@ -72,29 +77,19 @@ def run_review(req: ReviewRequest):
     results = match_rules(req.code, req.file_path, rules, req.language)
     suggestions = generate_fix_suggestions(results, req.code, req.file_path)
 
-    by_severity = {}
-    for r in results:
-        sev = r.severity.value
-        by_severity[sev] = by_severity.get(sev, 0) + 1
-
-    return {
-        "file_path": req.file_path,
-        "language": req.language,
-        "total_violations": len(results),
-        "by_severity": by_severity,
-        "violations": [
-            {
-                "rule_id": r.rule.rule_id,
-                "rule_name": r.rule.name,
-                "severity": r.severity.value,
-                "line": r.line,
-                "code_snippet": r.code_snippet,
-                "message": r.message,
-            }
-            for r in results
-        ],
-        "fix_suggestions": suggestions,
-    }
+    # 落库为带审查编号/版次/问题原编号的审查记录；旧响应字段保持不变。
+    record = desk_store.record_from_engine(
+        code=req.code,
+        file_path=req.file_path,
+        language=req.language,
+        results=results,
+        suggestions=suggestions,
+        version_label=req.version_label,
+        priority=req.priority,
+        client_submit_id=req.client_submit_id,
+    )
+    mirror_review(record)
+    return record
 
 
 @review_router.post("/batch")
